@@ -1,255 +1,322 @@
-import { useEffect, useState } from 'react';
-import { Card, Title1, Title3, Body1, Caption1 } from '@fluentui/react-components';
-import { PieChart, Pie, Cell, ResponsiveContainer, LineChart, Line, XAxis, YAxis, Tooltip, CartesianGrid } from 'recharts';
-import { DesktopFilled, PeopleFilled, CheckmarkCircleFilled } from '@fluentui/react-icons';
-import api from '../services/api';
-import NavBar from './NavBar';
+import { useEffect, useMemo, useState } from 'react'
+import { Link, useNavigate } from 'react-router-dom'
+import { Area, AreaChart, CartesianGrid, ResponsiveContainer, Tooltip, XAxis, YAxis } from 'recharts'
+import api from '../services/api'
+import { useAuth } from '../hooks/useAuth'
+import AppShell from '../components/AppShell'
+import StatusBadge from '../components/StatusBadge'
+import { money } from '../lib/format'
+import { FLEET_STATUSES, activeSubByDevice, describeDevice } from '../lib/devices'
+import { downloadSubscriptionsCsv } from '../lib/exportCsv'
 
-const RUPEE = "\u20B9";
-
-const STATUS_COLORS = {
-  InStock: '#0f6cbd',
-  Assigned: '#107c10',
-  Maintenance: '#c19c00',
-  Retired: '#8a8886',
-};
-
-const DONUT_COLORS = ['#e07856', '#e8b84b', '#2b6cb0', '#5aa06c', '#8764b8', '#c15f8f'];
-
-function monthLabel(dateStr) {
-  return new Date(dateStr).toLocaleString('default', { month: 'short' });
+// was the subscription running at `when`?
+function liveAt(s, when) {
+  if (!(new Date(s.startDate) <= when)) return false
+  return s.endDate ? new Date(s.endDate) > when : s.status === 'Active'
 }
 
-function StatIcon({ children }) {
+function buildDashboard(devices, clients, subs, now = new Date()) {
+  const monthStart = new Date(now.getFullYear(), now.getMonth(), 1)
+  const addedThisMonth = (rows) => rows.filter((r) => r.createdAt && new Date(r.createdAt) >= monthStart).length
+  const hasDates = (rows) => rows.some((r) => r.createdAt)
+
+  const active = subs.filter((s) => s.status === 'Active')
+  const mrr = active.reduce((sum, s) => sum + Number(s.monthlyPrice || 0), 0)
+
+  // active subscriptions at the end of each of the last 6 months
+  const series = Array.from({ length: 6 }, (_, k) => {
+    const i = 5 - k
+    const first = new Date(now.getFullYear(), now.getMonth() - i, 1)
+    const when = i === 0 ? now : new Date(first.getFullYear(), first.getMonth() + 1, 0, 23, 59, 59, 999)
+    return {
+      month: first.toLocaleString('en', { month: 'short' }),
+      long: first.toLocaleString('en', { month: 'long' }),
+      active: subs.filter((s) => liveAt(s, when)).length,
+    }
+  })
+
+  const lastMonthEnd = new Date(now.getFullYear(), now.getMonth(), 0, 23, 59, 59, 999)
+  const mrrPrev = subs.filter((s) => liveAt(s, lastMonthEnd)).reduce((sum, s) => sum + Number(s.monthlyPrice || 0), 0)
+
+  const byClient = new Map()
+  active.forEach((s) => {
+    const name = s.client?.companyName || 'Unknown'
+    byClient.set(name, (byClient.get(name) || 0) + Number(s.monthlyPrice || 0))
+  })
+  const ranked = [...byClient.entries()].map(([name, value]) => ({ name, value })).sort((a, b) => b.value - a.value)
+  const others = ranked.slice(3).reduce((sum, r) => sum + r.value, 0)
+  const revenue = others > 0 ? [...ranked.slice(0, 3), { name: 'Others', value: others }] : ranked.slice(0, 3)
+
+  const recent = [...devices]
+    .sort((a, b) => new Date(b.createdAt) - new Date(a.createdAt) || b.id - a.id)
+    .slice(0, 3)
+
+  const counts = devices.reduce((acc, d) => ({ ...acc, [d.status]: (acc[d.status] || 0) + 1 }), {})
+
+  const grew = series[5].active - series[0].active
+  const pct = mrrPrev > 0 ? Math.round(((mrr - mrrPrev) / mrrPrev) * 100) : null
+
+  const countDelta = (rows) => {
+    if (!hasDates(rows)) return null
+    const n = addedThisMonth(rows)
+    return n > 0 ? { text: `\u25B2 ${n} added this month` } : { text: 'No new this month', tone: 'flat' }
+  }
+
+  return {
+    mrr,
+    series,
+    revenue,
+    recent,
+    counts,
+    activeCount: active.length,
+    deltas: {
+      devices: countDelta(devices),
+      clients: countDelta(clients),
+      subs:
+        grew > 0
+          ? { text: `\u25B2 ${grew} since ${series[0].long}` }
+          : grew < 0
+            ? { text: `\u25BC ${-grew} since ${series[0].long}`, tone: 'dn' }
+            : { text: `No change since ${series[0].long}`, tone: 'flat' },
+      mrr:
+        pct === null
+          ? null
+          : pct >= 0
+            ? { text: `\u25B2 ${pct}% vs last month` }
+            : { text: `\u25BC ${-pct}% vs last month`, tone: 'dn' },
+    },
+  }
+}
+
+function Kpi({ label, value, delta }) {
   return (
-    <div style={{ width: '38px', height: '38px', borderRadius: '8px', border: '1px solid #edebe9', display: 'flex', alignItems: 'center', justifyContent: 'center', color: '#424242', flexShrink: 0 }}>
-      {children}
+    <div className="c">
+      <div className="k">{label}</div>
+      <div className="v">{value}</div>
+      {delta && <div className={`dl${delta.tone ? ` ${delta.tone}` : ''}`}>{delta.text}</div>}
     </div>
-  );
+  )
+}
+
+function Dot({ cx, cy, isLast }) {
+  if (cx == null || cy == null) return null
+  return <circle cx={cx} cy={cy} r={isLast ? 5 : 4} fill={isLast ? '#1F7F7B' : '#fff'} stroke="#1F7F7B" strokeWidth="2" />
 }
 
 export default function HomePage() {
-  const [devices, setDevices] = useState([]);
-  const [clients, setClients] = useState([]);
-  const [subscriptions, setSubscriptions] = useState([]);
+  const [devices, setDevices] = useState([])
+  const [clients, setClients] = useState([])
+  const [subs, setSubs] = useState([])
+  const [loaded, setLoaded] = useState(false)
+  const [error, setError] = useState('')
+  const { isAdmin } = useAuth()
+  const navigate = useNavigate()
 
   useEffect(() => {
-    api.get('/devices').then((res) => setDevices(res.data));
-    api.get('/clients').then((res) => setClients(res.data));
-    api.get('/subscriptions').then((res) => setSubscriptions(res.data));
-  }, []);
+    Promise.all([api.get('/devices'), api.get('/clients'), api.get('/subscriptions')])
+      .then(([d, c, s]) => {
+        setDevices(d.data)
+        setClients(c.data)
+        setSubs(s.data)
+        setLoaded(true)
+      })
+      .catch(() => setError('Could not load dashboard data.'))
+  }, [])
 
-  const activeSubscriptions = subscriptions.filter((s) => s.status === 'Active');
-  const cancelledSubscriptions = subscriptions.filter((s) => s.status === 'Cancelled');
-  const avgPrice = subscriptions.length > 0
-    ? subscriptions.reduce((sum, s) => sum + Number(s.monthlyPrice || 0), 0) / subscriptions.length
-    : 0;
-  const idleDevices = devices.filter((d) => d.status === 'InStock' || d.status === 'Retired').length;
+  const dash = useMemo(() => buildDashboard(devices, clients, subs), [devices, clients, subs])
+  const subByDevice = useMemo(() => activeSubByDevice(subs), [subs])
+  const show = (v) => (loaded ? v : '\u2014')
 
-  const statusOrder = ['InStock', 'Assigned', 'Maintenance', 'Retired'];
-  const statusCounts = devices.reduce((acc, d) => {
-    acc[d.status] = (acc[d.status] || 0) + 1;
-    return acc;
-  }, {});
-  const totalDevices = devices.length || 1;
-  const funnelSegments = statusOrder.map((status) => ({
-    status,
-    count: statusCounts[status] || 0,
-    pct: (((statusCounts[status] || 0) / totalDevices) * 100),
-  }));
+  const { series } = dash
+  const yMax = Math.max(10, Math.ceil(Math.max(...series.map((p) => p.active)) / 5) * 5)
+  const yTicks = Array.from({ length: yMax / 5 + 1 }, (_, i) => i * 5)
+  const maxRev = Math.max(...dash.revenue.map((r) => r.value), 1)
+  const fleetTotal = devices.length
+  const monthLabel = new Date().toLocaleString('en', { month: 'long', year: 'numeric' })
 
-  const mrrByClient = {};
-  activeSubscriptions.forEach((s) => {
-    const name = s.client?.companyName || 'Unknown';
-    mrrByClient[name] = (mrrByClient[name] || 0) + Number(s.monthlyPrice || 0);
-  });
-  const donutData = Object.entries(mrrByClient).map(([name, value]) => ({ name, value })).sort((a, b) => b.value - a.value);
-
-  const monthBuckets = {};
-  subscriptions.forEach((s) => {
-    if (s.startDate) {
-      const m = monthLabel(s.startDate);
-      monthBuckets[m] = monthBuckets[m] || { month: m, started: 0, cancelled: 0 };
-      monthBuckets[m].started += 1;
-    }
-    if (s.endDate) {
-      const m = monthLabel(s.endDate);
-      monthBuckets[m] = monthBuckets[m] || { month: m, started: 0, cancelled: 0 };
-      monthBuckets[m].cancelled += 1;
-    }
-  });
-  const trendData = Object.values(monthBuckets);
-
-  const revenueByPlan = {};
-  activeSubscriptions.forEach((s) => {
-    revenueByPlan[s.planName] = (revenueByPlan[s.planName] || 0) + Number(s.monthlyPrice || 0);
-  });
-  const topPlans = Object.entries(revenueByPlan).map(([name, value]) => ({ name, value })).sort((a, b) => b.value - a.value).slice(0, 5);
-
-  const quickStats = [
-    { label: 'Total Devices', value: devices.length, icon: <DesktopFilled style={{ fontSize: 18 }} /> },
-    { label: 'Total Clients', value: clients.length, icon: <PeopleFilled style={{ fontSize: 18 }} /> },
-    { label: 'Active Subscriptions', value: activeSubscriptions.length, icon: <CheckmarkCircleFilled style={{ fontSize: 18 }} /> },
-  ];
-
-  const panelStyle = { padding: '24px', borderRadius: '12px', border: '1px solid #edebe9', boxShadow: 'none' };
-  const labelStyle = { color: '#616161', textTransform: 'uppercase', letterSpacing: '0.04em', fontSize: '12px', fontWeight: 600 };
+  const renderDot = ({ key, ...p }) => (
+    <g key={key}>
+      <Dot cx={p.cx} cy={p.cy} isLast={p.index === series.length - 1} />
+      {p.index === series.length - 1 && p.cx != null && (
+        <text x={p.cx} y={p.cy - 12} textAnchor="middle" fontSize="12" fontWeight="600" fill="#1E2D3D">
+          {series[p.index].active}
+        </text>
+      )}
+    </g>
+  )
 
   return (
-    <>
-      <NavBar />
-      <div style={{ padding: '32px 48px', maxWidth: '1200px', margin: '0 auto', width: '100%', boxSizing: 'border-box' }}>
-        <Title1 style={{ marginBottom: '2px', display: 'block' }}>Dashboard</Title1>
-        <Body1 style={{ marginBottom: '24px', display: 'block', color: '#616161' }}>Welcome back, Admin</Body1>
-
-        <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(200px, 1fr))', gap: '16px', marginBottom: '20px' }}>
-          {quickStats.map((stat) => (
-            <Card key={stat.label} style={panelStyle}>
-              <div style={{ display: 'flex', alignItems: 'center', gap: '12px' }}>
-                <StatIcon>{stat.icon}</StatIcon>
-                <div>
-                  <div style={{ fontSize: '22px', fontWeight: 700, lineHeight: 1.2 }}>{stat.value.toLocaleString()}</div>
-                  <Caption1 style={{ color: '#616161' }}>{stat.label}</Caption1>
-                </div>
-              </div>
-            </Card>
-          ))}
+    <AppShell
+      title="Fleet"
+      accent="overview"
+      subtitle={`Live data \u00B7 ${monthLabel}`}
+      actions={
+        <>
+          <button type="button" className="bw" disabled={!loaded} onClick={() => downloadSubscriptionsCsv(subs)}>
+            Export report
+          </button>
+          {isAdmin && (
+            <button type="button" className="bt" onClick={() => navigate('/devices', { state: { openAdd: true } })}>
+              + Add device
+            </button>
+          )}
+        </>
+      }
+    >
+      {error && (
+        <div className="g">
+          <p className="nt" role="alert">
+            {error}
+          </p>
         </div>
+      )}
 
-        <div style={{ display: 'grid', gridTemplateColumns: 'minmax(0, 1fr) minmax(0, 1fr)', gap: '16px', marginBottom: '16px' }}>
-          <Card style={panelStyle}>
-            <div style={labelStyle}>Fleet Status Panel</div>
-            {devices.length > 0 ? (
-              <>
-                <div style={{ display: 'flex', height: '10px', borderRadius: '6px', overflow: 'hidden', margin: '16px 0 18px' }}>
-                  {funnelSegments.filter(s => s.count > 0).map((seg) => (
-                    <div key={seg.status} style={{ width: `${seg.pct}%`, backgroundColor: STATUS_COLORS[seg.status] }} />
-                  ))}
-                </div>
-                <div style={{ display: 'flex', flexWrap: 'wrap', gap: '16px', marginBottom: '16px' }}>
-                  {funnelSegments.map((seg) => (
-                    <div key={seg.status} style={{ display: 'flex', alignItems: 'center', gap: '6px', fontSize: '13px' }}>
-                      <span style={{ width: '8px', height: '8px', borderRadius: '2px', backgroundColor: STATUS_COLORS[seg.status] }} />
-                      {seg.status}
-                    </div>
-                  ))}
-                </div>
-                <div style={{ display: 'flex', flexDirection: 'column', gap: '10px' }}>
-                  {funnelSegments.map((seg) => (
-                    <div key={seg.status} style={{ display: 'grid', gridTemplateColumns: '1fr 60px 60px', fontSize: '14px', alignItems: 'center' }}>
-                      <span>{seg.status}</span>
-                      <span style={{ fontWeight: 600 }}>{seg.count.toLocaleString()}</span>
-                      <span style={{ color: '#616161', textAlign: 'right' }}>{seg.pct.toFixed(2)}%</span>
-                    </div>
-                  ))}
-                </div>
-              </>
-            ) : <Body1 style={{ color: '#8a8886', marginTop: '12px' }}>No devices yet.</Body1>}
-          </Card>
-
-          <Card style={panelStyle}>
-            <div style={labelStyle}>Revenue by Client Panel</div>
-            {donutData.length > 0 ? (
-              <div style={{ display: 'flex', alignItems: 'center', gap: '20px', marginTop: '12px' }}>
-                <div style={{ width: '130px', height: '130px', position: 'relative', flexShrink: 0 }}>
-                  <ResponsiveContainer width="100%" height="100%">
-                    <PieChart>
-                      <Pie data={donutData} dataKey="value" innerRadius={38} outerRadius={62} paddingAngle={2}>
-                        {donutData.map((entry, i) => <Cell key={entry.name} fill={DONUT_COLORS[i % DONUT_COLORS.length]} />)}
-                      </Pie>
-                    </PieChart>
-                  </ResponsiveContainer>
-                  <div style={{ position: 'absolute', inset: 0, display: 'flex', alignItems: 'center', justifyContent: 'center', fontWeight: 700, fontSize: '15px' }}>
-                    MRR
-                  </div>
-                </div>
-                <div style={{ display: 'flex', flexDirection: 'column', gap: '9px', flex: 1, minWidth: 0 }}>
-                  {donutData.slice(0, 6).map((entry, i) => (
-                    <div key={entry.name} style={{ display: 'flex', alignItems: 'center', gap: '8px', fontSize: '13px' }}>
-                      <span style={{ width: '8px', height: '8px', borderRadius: '2px', backgroundColor: DONUT_COLORS[i % DONUT_COLORS.length], flexShrink: 0 }} />
-                      <span style={{ flex: 1, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{entry.name}</span>
-                      <span style={{ fontWeight: 600 }}>{RUPEE}{entry.value.toFixed(0)}</span>
-                    </div>
-                  ))}
-                </div>
-              </div>
-            ) : <Body1 style={{ color: '#8a8886', marginTop: '12px' }}>No active subscriptions yet.</Body1>}
-          </Card>
-        </div>
-
-        <div style={{ display: 'grid', gridTemplateColumns: 'minmax(0, 1.2fr) minmax(0, 1fr)', gap: '16px', marginBottom: '16px' }}>
-          <Card style={panelStyle}>
-            <div style={labelStyle}>Subscription Activity</div>
-            <div style={{ display: 'flex', gap: '12px', margin: '14px 0 18px' }}>
-              <div style={{ flex: 1, backgroundColor: '#faf9f8', borderRadius: '8px', padding: '14px 18px' }}>
-                <div style={{ fontSize: '26px', fontWeight: 700 }}>{subscriptions.length}</div>
-                <Caption1 style={{ color: '#616161' }}>Total Started</Caption1>
-              </div>
-              <div style={{ flex: 1, backgroundColor: '#faf9f8', borderRadius: '8px', padding: '14px 18px' }}>
-                <div style={{ fontSize: '26px', fontWeight: 700 }}>{cancelledSubscriptions.length}</div>
-                <Caption1 style={{ color: '#616161' }}>Total Cancelled</Caption1>
-              </div>
-            </div>
-            {trendData.length > 0 ? (
-              <div style={{ height: '190px' }}>
-                <ResponsiveContainer width="100%" height="100%">
-                  <LineChart data={trendData}>
-                    <CartesianGrid strokeDasharray="3 3" stroke="#f3f2f1" />
-                    <XAxis dataKey="month" tick={{ fontSize: 12 }} />
-                    <YAxis tick={{ fontSize: 12 }} allowDecimals={false} />
-                    <Tooltip />
-                    <Line type="monotone" dataKey="started" stroke="#107c10" strokeWidth={2} name="Started" dot={{ r: 3 }} />
-                    <Line type="monotone" dataKey="cancelled" stroke="#d13438" strokeWidth={2} name="Cancelled" dot={{ r: 3 }} />
-                  </LineChart>
-                </ResponsiveContainer>
-              </div>
-            ) : <Body1 style={{ color: '#8a8886' }}>Not enough history yet to show a trend.</Body1>}
-          </Card>
-
-          <Card style={panelStyle}>
-            <div style={labelStyle}>Top Plan by Revenue</div>
-            <Caption1 style={{ color: '#8a8886', display: 'block', margin: '2px 0 14px' }}>Monthly Recurring Revenue (MRR)</Caption1>
-            {topPlans.length > 0 ? (
-              <div style={{ display: 'flex', flexDirection: 'column' }}>
-                {topPlans.map((plan, i) => (
-                  <div key={plan.name} style={{ display: 'flex', alignItems: 'center', gap: '12px', padding: '10px 0', borderTop: i > 0 ? '1px solid #f3f2f1' : 'none' }}>
-                    <span style={{ fontWeight: 700, color: '#8a8886', width: '16px' }}>{i + 1}</span>
-                    <div style={{ flex: 1 }}>
-                      <div style={{ fontSize: '14px', fontWeight: 600 }}>{plan.name}</div>
-                      <Caption1 style={{ color: '#8a8886' }}>Top Subscription generated MRR</Caption1>
-                    </div>
-                    <span style={{ fontWeight: 700 }}>{RUPEE}{plan.value.toFixed(0)} MRR</span>
-                  </div>
-                ))}
-              </div>
-            ) : <Body1 style={{ color: '#8a8886' }}>No active subscriptions yet.</Body1>}
-          </Card>
-        </div>
-
-        <Card style={panelStyle}>
-          <Title3 style={{ marginBottom: '18px', display: 'block' }}>Other Data</Title3>
-          <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(140px, 1fr))', gap: '24px' }}>
-            <div>
-              <div style={{ fontSize: '26px', fontWeight: 700 }}>{subscriptions.length}</div>
-              <Caption1 style={{ color: '#616161' }}>Total Subscriptions</Caption1>
-            </div>
-            <div>
-              <div style={{ fontSize: '26px', fontWeight: 700 }}>{RUPEE}{avgPrice.toFixed(0)}</div>
-              <Caption1 style={{ color: '#616161' }}>Avg. Plan Price</Caption1>
-            </div>
-            <div>
-              <div style={{ fontSize: '26px', fontWeight: 700 }}>{idleDevices}</div>
-              <Caption1 style={{ color: '#616161' }}>Idle Device Count</Caption1>
-            </div>
-            <div>
-              <div style={{ fontSize: '26px', fontWeight: 700 }}>
-                {subscriptions.length > 0 ? `${((cancelledSubscriptions.length / subscriptions.length) * 100).toFixed(0)}%` : '0%'}
-              </div>
-              <Caption1 style={{ color: '#616161' }}>Churn Rate</Caption1>
-            </div>
-          </div>
-        </Card>
+      <div className="g g4">
+        <Kpi label="Devices" value={show(devices.length)} delta={loaded ? dash.deltas.devices : null} />
+        <Kpi label="Clients" value={show(clients.length)} delta={loaded ? dash.deltas.clients : null} />
+        <Kpi label="Active subscriptions" value={show(dash.activeCount)} delta={loaded ? dash.deltas.subs : null} />
+        <Kpi label="Monthly revenue" value={show(money(dash.mrr))} delta={loaded ? dash.deltas.mrr : null} />
       </div>
-    </>
-  );
+
+      <div className="g g21">
+        <div className="c">
+          <div className="row-b">
+            <h2 className="h2">
+              Subscription <em>activity</em>
+            </h2>
+            <span className="p r">Last 6 months</span>
+          </div>
+          <div
+            className="chart"
+            role="img"
+            aria-label={`Active subscriptions went from ${series[0].active} in ${series[0].long} to ${series[5].active} in ${series[5].long}`}
+          >
+            <ResponsiveContainer width="100%" height="100%">
+              <AreaChart data={series} margin={{ top: 24, right: 20, left: 0, bottom: 0 }}>
+                <CartesianGrid vertical={false} stroke="#E6EDF3" />
+                <XAxis
+                  dataKey="month"
+                  tickLine={false}
+                  axisLine={false}
+                  padding={{ left: 30, right: 30 }}
+                  tick={{ fontSize: 12, fill: '#5B6B7A' }}
+                  tickMargin={10}
+                />
+                <YAxis
+                  width={40}
+                  domain={[0, yMax]}
+                  ticks={yTicks}
+                  allowDecimals={false}
+                  tickLine={false}
+                  axisLine={false}
+                  tick={{ fontSize: 12, fill: '#5B6B7A' }}
+                />
+                <Tooltip
+                  formatter={(v) => [v, 'Active subscriptions']}
+                  contentStyle={{ borderRadius: 12, border: '1px solid #E8EDF2', fontSize: 13, boxShadow: '0 12px 32px rgba(30,45,61,.08)' }}
+                />
+                <Area
+                  type="linear"
+                  dataKey="active"
+                  stroke="#2E9C97"
+                  strokeWidth={3}
+                  strokeLinejoin="round"
+                  fill="#E3F2F1"
+                  fillOpacity={1}
+                  dot={renderDot}
+                  activeDot={{ r: 5, fill: '#1F7F7B', stroke: '#fff' }}
+                  isAnimationActive={false}
+                />
+              </AreaChart>
+            </ResponsiveContainer>
+          </div>
+        </div>
+
+        <div className="c" style={{ display: 'flex', flexDirection: 'column', gap: 22 }}>
+          <div className="row-b">
+            <h2 className="h2">
+              Revenue by <em>client</em>
+            </h2>
+          </div>
+          {dash.revenue.length === 0 ? (
+            <p className="mu">No active subscriptions yet.</p>
+          ) : (
+            <div className="rev">
+              {dash.revenue.map((r) => (
+                <div key={r.name}>
+                  <div className="lr">
+                    <span>{r.name}</span>
+                    <b>{money(r.value)}</b>
+                  </div>
+                  <div className="tr">
+                    <div style={{ width: `${Math.round((r.value / maxRev) * 100)}%` }} />
+                  </div>
+                </div>
+              ))}
+            </div>
+          )}
+        </div>
+      </div>
+
+      <div className="g g21">
+        <div className="c">
+          <div className="row-b">
+            <h2 className="h2">
+              Recent <em>devices</em>
+            </h2>
+            <Link to="/devices" className="mu">
+              View all
+            </Link>
+          </div>
+          {dash.recent.length === 0 ? (
+            <p className="mu" style={{ marginTop: 20 }}>
+              No devices yet.
+            </p>
+          ) : (
+            <div className="rd">
+              {dash.recent.map((d) => (
+                <div className="rt" key={d.id}>
+                  <div className="dv s">
+                    <i />
+                  </div>
+                  <div className="rt-b">
+                    <b>{d.model}</b>
+                    <span className="mu">
+                      {d.serialNumber} · {describeDevice(d, subByDevice.get(d.id), true)}
+                    </span>
+                    <StatusBadge status={d.status} />
+                  </div>
+                </div>
+              ))}
+            </div>
+          )}
+        </div>
+
+        <div className="c">
+          <div className="row-b">
+            <h2 className="h2">
+              Fleet <em>status</em>
+            </h2>
+            <span className="mu">{fleetTotal} devices</span>
+          </div>
+          <div className="fleet-bar">
+            {FLEET_STATUSES.filter((s) => dash.counts[s.key] > 0).map((s) => (
+              <div key={s.key} style={{ flex: dash.counts[s.key], background: s.color }} />
+            ))}
+          </div>
+          <div className="fleet-list">
+            {FLEET_STATUSES.map((s) => (
+              <div className="lr" key={s.key}>
+                <span>
+                  <i className="dt" style={{ background: s.color }} />
+                  {s.label}
+                </span>
+                <b>{dash.counts[s.key] || 0}</b>
+              </div>
+            ))}
+          </div>
+        </div>
+      </div>
+    </AppShell>
+  )
 }

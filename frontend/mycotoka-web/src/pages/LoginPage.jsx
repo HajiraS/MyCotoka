@@ -1,72 +1,98 @@
-import { useState } from 'react';
-import { useNavigate } from 'react-router-dom';
-import { Button, Input, Field, Card } from '@fluentui/react-components';
-import { BoxFilled } from '@fluentui/react-icons';
-import { useAuth } from '../hooks/useAuth';
+import { useState } from 'react'
+import { useNavigate } from 'react-router-dom'
+import { useAuth } from '../hooks/useAuth'
+import Logo from '../components/Logo'
 
 export default function LoginPage() {
-  const [username, setUsername] = useState('');
-  const [password, setPassword] = useState('');
-  const [error, setError] = useState('');
-  const { login } = useAuth();
-  const navigate = useNavigate();
+  const [username, setUsername] = useState('')
+  const [password, setPassword] = useState('')
+  const [error, setError] = useState('')
+  const [busy, setBusy] = useState(false)
+  const { login } = useAuth()
+  const navigate = useNavigate()
 
   const handleSubmit = async (e) => {
-    e.preventDefault();
-    setError('');
+    e.preventDefault()
+    setError('')
+    setBusy(true)
     try {
-      await login(username, password);
-      navigate('/home');
-    } catch (err) {
-      setError('Invalid username or password. Please try again.');
+      await login(username, password)
+      navigate('/home')
+    } catch {
+      setError('Invalid username or password. Please try again.')
+    } finally {
+      setBusy(false)
     }
-  };
+  }
 
   return (
-    <div
-      style={{
-        display: 'flex',
-        justifyContent: 'center',
-        alignItems: 'center',
-        minHeight: '100vh',
-        backgroundColor: '#faf9f8',
-      }}
-    >
-      <Card style={{ padding: '40px', width: '360px', borderRadius: '14px', border: '1px solid #edebe9', boxShadow: '0 2px 10px rgba(0,0,0,0.06)' }}>
-        <div style={{ display: 'flex', alignItems: 'center', gap: '10px', marginBottom: '28px' }}>
-          <div
-            style={{
-              width: '34px',
-              height: '34px',
-              borderRadius: '9px',
-              backgroundColor: '#0f6cbd',
-              display: 'flex',
-              alignItems: 'center',
-              justifyContent: 'center',
-            }}
-          >
-            <BoxFilled style={{ color: '#fff', fontSize: 18 }} />
+    <div className="lgn">
+      <section className="lgn-l">
+        <div className="lg">
+          <Logo />
+          <span>
+            My<b>Cotoka</b>
+          </span>
+        </div>
+        <div>
+          <div className="lgn-art" aria-hidden="true">
+            <div />
+            <div />
+            <div />
           </div>
-          <span style={{ fontWeight: 700, fontSize: '18px' }}>MyCotoka</span>
+          <h1 className="t">
+            Every device, client
+            <br />
+            and lease, <em>in one place.</em>
+          </h1>
+          <p className="sb">
+            Track your fleet, see who is leasing what, and keep every subscription on schedule.
+          </p>
         </div>
-        <div style={{ marginBottom: '20px' }}>
-          <div style={{ fontSize: '20px', fontWeight: 600 }}>Log in to MyCotoka</div>
-        </div>
-        <form onSubmit={handleSubmit}>
-          <Field label="Username" style={{ marginBottom: '14px' }}>
-            <Input value={username} onChange={(e, data) => setUsername(data.value)} />
-          </Field>
-          <Field label="Password" style={{ marginBottom: error ? '10px' : '20px' }}>
-            <Input type="password" value={password} onChange={(e, data) => setPassword(data.value)} />
-          </Field>
+      </section>
+
+      <div className="lgn-r">
+        <form className="lgn-f" onSubmit={handleSubmit}>
+          <div>
+            <h2 className="h2">
+              Welcome <em>back</em>
+            </h2>
+            <p className="sb">Sign in to manage your fleet.</p>
+          </div>
+          <label className="k" htmlFor="u">
+            Username
+          </label>
+          <input
+            id="u"
+            className="in"
+            autoComplete="username"
+            value={username}
+            onChange={(e) => setUsername(e.target.value)}
+            required
+          />
+          <label className="k" htmlFor="p">
+            Password
+          </label>
+          <input
+            id="p"
+            className="in"
+            type="password"
+            autoComplete="current-password"
+            value={password}
+            onChange={(e) => setPassword(e.target.value)}
+            required
+          />
           {error && (
-            <p style={{ color: '#d13438', fontSize: '13px', marginBottom: '14px' }}>{error}</p>
+            <p className="nt" role="alert">
+              {error}
+            </p>
           )}
-          <Button appearance="primary" type="submit" style={{ width: '100%', backgroundColor: '#0f6cbd' }}>
-            Log In
-          </Button>
+          <button type="submit" className="bt" disabled={busy}>
+            {busy ? 'Signing in\u2026' : 'Sign in'}
+          </button>
+          <p className="mu">Roles: Admin · ClientAdmin</p>
         </form>
-      </Card>
+      </div>
     </div>
-  );
+  )
 }
