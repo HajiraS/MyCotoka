@@ -1,8 +1,12 @@
 import { useCallback, useEffect, useMemo, useState } from 'react'
+import usePageMeta from '../hooks/usePageMeta'
 import { useLocation, useNavigate } from 'react-router-dom'
 import api from '../services/api'
 import { useAuth } from '../hooks/useAuth'
 import AppShell from '../components/AppShell'
+import ErrorBanner from '../components/ErrorBanner'
+import EmptyState from '../components/EmptyState'
+import { useToast } from '../components/Toast'
 import StatusBadge from '../components/StatusBadge'
 import Modal from '../components/Modal'
 import ConfirmDialog from '../components/ConfirmDialog'
@@ -23,6 +27,7 @@ const FILTERS = [
 const EMPTY = { serialNumber: '', model: '' }
 
 export default function DevicesPage() {
+  usePageMeta('Devices', 'Browse, search and manage every device in your leasing fleet and see which client has it.')
   const [devices, setDevices] = useState([])
   const [subs, setSubs] = useState([])
   const [loaded, setLoaded] = useState(false)
@@ -33,6 +38,7 @@ export default function DevicesPage() {
   const [formError, setFormError] = useState('')
   const [confirmDelete, setConfirmDelete] = useState(false)
   const { isAdmin } = useAuth()
+  const toast = useToast()
   const location = useLocation()
   const navigate = useNavigate()
 
@@ -42,8 +48,8 @@ export default function DevicesPage() {
       setDevices(d.data)
       setSubs(s.data)
       setError('')
-    } catch {
-      setError('Could not load devices.')
+    } catch (err) {
+      setError(extractErrorMessage(err, 'Could not load devices.'))
     } finally {
       setLoaded(true)
     }
@@ -91,6 +97,7 @@ export default function DevicesPage() {
       const payload = { serialNumber: form.serialNumber, model: form.model }
       if (form.id) await api.put(`/devices/${form.id}`, payload)
       else await api.post('/devices', payload)
+      toast.success(form.id ? 'Device updated.' : 'Device added.')
       closeForm()
       load()
     } catch (err) {
@@ -101,6 +108,7 @@ export default function DevicesPage() {
   const remove = async () => {
     try {
       await api.delete(`/devices/${form.id}`)
+      toast.success('Device deleted.')
       closeForm()
       load()
     } catch (err) {
@@ -128,13 +136,7 @@ export default function DevicesPage() {
         </div>
       }
     >
-      {error && (
-        <div className="g">
-          <p className="nt" role="alert">
-            {error}
-          </p>
-        </div>
-      )}
+      <ErrorBanner message={error} onRetry={load} />
 
       <div className="g g3">
         {visible.map((d) => {
@@ -170,7 +172,40 @@ export default function DevicesPage() {
       </div>
       {loaded && visible.length === 0 && (
         <div className="g">
-          <div className="c empty">{devices.length === 0 ? 'No devices yet.' : 'No devices match your search.'}</div>
+          <div className="c">
+            {devices.length === 0 ? (
+              <EmptyState
+                title="No devices yet"
+                action={
+                  isAdmin && (
+                    <button type="button" className="bt" onClick={openAdd}>
+                      + Add device
+                    </button>
+                  )
+                }
+              >
+                Devices you add will show up here with their status and who is leasing them.
+              </EmptyState>
+            ) : (
+              <EmptyState
+                title="No devices match"
+                action={
+                  <button
+                    type="button"
+                    className="bo"
+                    onClick={() => {
+                      setQuery('')
+                      setFilter('All')
+                    }}
+                  >
+                    Clear search and filters
+                  </button>
+                }
+              >
+                Try a different name or serial number, or remove the filter.
+              </EmptyState>
+            )}
+          </div>
         </div>
       )}
 

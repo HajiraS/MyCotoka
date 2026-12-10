@@ -1,7 +1,11 @@
 import { useCallback, useEffect, useMemo, useState } from 'react'
+import usePageMeta from '../hooks/usePageMeta'
 import api from '../services/api'
 import { useAuth } from '../hooks/useAuth'
 import AppShell from '../components/AppShell'
+import ErrorBanner from '../components/ErrorBanner'
+import EmptyState from '../components/EmptyState'
+import { useToast } from '../components/Toast'
 import StatusBadge from '../components/StatusBadge'
 import Modal from '../components/Modal'
 import ConfirmDialog from '../components/ConfirmDialog'
@@ -19,6 +23,7 @@ const FILTERS = [
 ]
 
 export default function SubscriptionsPage() {
+  usePageMeta('Subscriptions', 'Link devices to clients and track every plan, price and subscription status.')
   const [subs, setSubs] = useState([])
   const [devices, setDevices] = useState([])
   const [clients, setClients] = useState([])
@@ -32,6 +37,7 @@ export default function SubscriptionsPage() {
   const [formError, setFormError] = useState('')
   const [confirm, setConfirm] = useState(null) // { kind: 'cancel' | 'delete', sub }
   const { isAdmin } = useAuth()
+  const toast = useToast()
 
   const load = useCallback(async () => {
     try {
@@ -40,8 +46,8 @@ export default function SubscriptionsPage() {
       setDevices(d.data)
       setClients(c.data)
       setError('')
-    } catch {
-      setError('Could not load subscriptions.')
+    } catch (err) {
+      setError(extractErrorMessage(err, 'Could not load subscriptions.'))
     } finally {
       setLoaded(true)
     }
@@ -103,6 +109,7 @@ export default function SubscriptionsPage() {
       }
       if (form.id) await api.put(`/subscriptions/${form.id}`, payload)
       else await api.post('/subscriptions', payload)
+      toast.success(form.id ? 'Subscription updated.' : 'Subscription created.')
       setForm(null)
       load()
     } catch (err) {
@@ -116,6 +123,7 @@ export default function SubscriptionsPage() {
     try {
       if (kind === 'cancel') await api.put(`/subscriptions/${sub.id}/cancel`)
       else await api.delete(`/subscriptions/${sub.id}`)
+      toast.success(kind === 'cancel' ? 'Subscription cancelled.' : 'Subscription deleted.')
       load()
     } catch (err) {
       setError(extractErrorMessage(err, `Could not ${kind} the subscription.`))
@@ -158,13 +166,7 @@ export default function SubscriptionsPage() {
         </div>
       }
     >
-      {error && (
-        <div className="g">
-          <p className="nt" role="alert">
-            {error}
-          </p>
-        </div>
-      )}
+      <ErrorBanner message={error} onRetry={load} />
 
       <div className="g">
         <div className="c card-flush">
@@ -220,7 +222,38 @@ export default function SubscriptionsPage() {
             </table>
           </div>
           {loaded && rows.length === 0 && (
-            <div className="empty">{subs.length === 0 ? 'No subscriptions yet.' : 'No subscriptions match your search.'}</div>
+            subs.length === 0 ? (
+              <EmptyState
+                title="No subscriptions yet"
+                action={
+                  isAdmin && (
+                    <button type="button" className="bt" onClick={() => openAdd()}>
+                      + New subscription
+                    </button>
+                  )
+                }
+              >
+                Link a device to a client to start tracking a plan.
+              </EmptyState>
+            ) : (
+              <EmptyState
+                title="No subscriptions match"
+                action={
+                  <button
+                    type="button"
+                    className="bo"
+                    onClick={() => {
+                      setQuery('')
+                      setFilter('All')
+                    }}
+                  >
+                    Clear search and filters
+                  </button>
+                }
+              >
+                Try a different device or client name, or remove the filter.
+              </EmptyState>
+            )
           )}
           <Pager shown={pageRows.length} total={rows.length} noun="subscriptions" page={current} pages={pages} onPage={setPage} />
         </div>

@@ -1,13 +1,21 @@
 import { useState } from 'react'
+import usePageMeta from '../hooks/usePageMeta'
 import { useNavigate } from 'react-router-dom'
 import { useAuth } from '../hooks/useAuth'
 import Logo from '../components/Logo'
+import { extractErrorMessage } from '../lib/errors'
 
 export default function LoginPage() {
+  usePageMeta('Sign in', 'Sign in to MyCotoka to manage your device fleet, clients and subscriptions.')
   const [username, setUsername] = useState('')
   const [password, setPassword] = useState('')
   const [error, setError] = useState('')
   const [busy, setBusy] = useState(false)
+  const [expired] = useState(() => {
+    const flag = sessionStorage.getItem('sessionExpired') === '1'
+    sessionStorage.removeItem('sessionExpired')
+    return flag
+  })
   const { login } = useAuth()
   const navigate = useNavigate()
 
@@ -18,8 +26,11 @@ export default function LoginPage() {
     try {
       await login(username, password)
       navigate('/home')
-    } catch {
-      setError('Invalid username or password. Please try again.')
+    } catch (err) {
+      const status = err?.response?.status
+      if (!err?.response) setError(extractErrorMessage(err, 'Something went wrong. Please try again.'))
+      else if (status === 400 || status === 401) setError('Invalid username or password. Please try again.')
+      else setError('Sign-in is unavailable right now. Please try again in a moment.')
     } finally {
       setBusy(false)
     }
@@ -82,6 +93,11 @@ export default function LoginPage() {
             onChange={(e) => setPassword(e.target.value)}
             required
           />
+          {expired && !error && (
+            <p className="nt nt-info" role="status">
+              Your session expired. Please sign in again.
+            </p>
+          )}
           {error && (
             <p className="nt" role="alert">
               {error}
@@ -90,7 +106,6 @@ export default function LoginPage() {
           <button type="submit" className="bt" disabled={busy}>
             {busy ? 'Signing in\u2026' : 'Sign in'}
           </button>
-          <p className="mu">Roles: Admin · ClientAdmin</p>
         </form>
       </div>
     </div>

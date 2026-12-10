@@ -1,7 +1,11 @@
 import { useCallback, useEffect, useMemo, useState } from 'react'
+import usePageMeta from '../hooks/usePageMeta'
 import api from '../services/api'
 import { useAuth } from '../hooks/useAuth'
 import AppShell from '../components/AppShell'
+import ErrorBanner from '../components/ErrorBanner'
+import EmptyState from '../components/EmptyState'
+import { useToast } from '../components/Toast'
 import StatusBadge from '../components/StatusBadge'
 import Modal from '../components/Modal'
 import ConfirmDialog from '../components/ConfirmDialog'
@@ -20,6 +24,7 @@ const FILTERS = [
 const EMPTY = { companyName: '', contactEmail: '' }
 
 export default function ClientsPage() {
+  usePageMeta('Clients', 'Manage the clients leasing from your fleet, their contacts and active subscriptions.')
   const [clients, setClients] = useState([])
   const [subs, setSubs] = useState([])
   const [loaded, setLoaded] = useState(false)
@@ -31,6 +36,7 @@ export default function ClientsPage() {
   const [formError, setFormError] = useState('')
   const [toDelete, setToDelete] = useState(null)
   const { isAdmin } = useAuth()
+  const toast = useToast()
 
   const load = useCallback(async () => {
     try {
@@ -38,8 +44,8 @@ export default function ClientsPage() {
       setClients(c.data)
       setSubs(s.data)
       setError('')
-    } catch {
-      setError('Could not load clients.')
+    } catch (err) {
+      setError(extractErrorMessage(err, 'Could not load clients.'))
     } finally {
       setLoaded(true)
     }
@@ -95,6 +101,7 @@ export default function ClientsPage() {
       const payload = { companyName: form.companyName, contactEmail: form.contactEmail }
       if (form.id) await api.put(`/clients/${form.id}`, payload)
       else await api.post('/clients', payload)
+      toast.success(form.id ? 'Client updated.' : 'Client added.')
       setForm(null)
       load()
     } catch (err) {
@@ -107,6 +114,7 @@ export default function ClientsPage() {
     setToDelete(null)
     try {
       await api.delete(`/clients/${target.id}`)
+      toast.success('Client deleted.')
       load()
     } catch (err) {
       setError(extractErrorMessage(err, 'Could not delete the client.'))
@@ -147,13 +155,7 @@ export default function ClientsPage() {
         </div>
       }
     >
-      {error && (
-        <div className="g">
-          <p className="nt" role="alert">
-            {error}
-          </p>
-        </div>
-      )}
+      <ErrorBanner message={error} onRetry={load} />
 
       <div className="g">
         <div className="c card-flush">
@@ -178,7 +180,15 @@ export default function ClientsPage() {
                         <b>{c.companyName}</b>
                       </div>
                     </td>
-                    <td>{c.contactEmail}</td>
+                    <td>
+                      {c.contactEmail ? (
+                        <a className="lnk" href={`mailto:${c.contactEmail}`}>
+                          {c.contactEmail}
+                        </a>
+                      ) : (
+                        <span className="mu">&mdash;</span>
+                      )}
+                    </td>
                     <td>{c.devices}</td>
                     <td>{c.active}</td>
                     <td>
@@ -200,7 +210,38 @@ export default function ClientsPage() {
             </table>
           </div>
           {loaded && rows.length === 0 && (
-            <div className="empty">{clients.length === 0 ? 'No clients yet.' : 'No clients match your search.'}</div>
+            clients.length === 0 ? (
+              <EmptyState
+                title="No clients yet"
+                action={
+                  isAdmin && (
+                    <button type="button" className="bt" onClick={openAdd}>
+                      + Add client
+                    </button>
+                  )
+                }
+              >
+                Add the companies leasing from your fleet to start linking devices to them.
+              </EmptyState>
+            ) : (
+              <EmptyState
+                title="No clients match"
+                action={
+                  <button
+                    type="button"
+                    className="bo"
+                    onClick={() => {
+                      setQuery('')
+                      setFilter('All')
+                    }}
+                  >
+                    Clear search and filters
+                  </button>
+                }
+              >
+                Try a different name or email, or remove the filter.
+              </EmptyState>
+            )
           )}
           <Pager shown={pageRows.length} total={rows.length} noun="clients" page={current} pages={pages} onPage={setPage} />
         </div>

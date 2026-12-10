@@ -1,6 +1,10 @@
 import { useCallback, useEffect, useState } from 'react'
+import usePageMeta from '../hooks/usePageMeta'
 import api from '../services/api'
 import AppShell from '../components/AppShell'
+import ErrorBanner from '../components/ErrorBanner'
+import EmptyState from '../components/EmptyState'
+import { useToast } from '../components/Toast'
 import Modal from '../components/Modal'
 import ConfirmDialog from '../components/ConfirmDialog'
 import FormField from '../components/FormField'
@@ -24,6 +28,7 @@ const ROLE_ACCESS = [
 ]
 
 export default function UsersPage() {
+  usePageMeta('Team', 'Admin only: manage who can sign in to MyCotoka and what they can change.')
   const [users, setUsers] = useState([])
   const [loaded, setLoaded] = useState(false)
   const [error, setError] = useState('')
@@ -31,14 +36,15 @@ export default function UsersPage() {
   const [invite, setInvite] = useState(null) // { username, email, password }
   const [formError, setFormError] = useState('')
   const [toDelete, setToDelete] = useState(null)
+  const toast = useToast()
 
   const load = useCallback(async () => {
     try {
       const res = await api.get('/users')
       setUsers(res.data)
       setError('')
-    } catch {
-      setError('Could not load users. Admin access required.')
+    } catch (err) {
+      setError(extractErrorMessage(err, 'Could not load users. Admin access required.'))
     } finally {
       setLoaded(true)
     }
@@ -53,6 +59,7 @@ export default function UsersPage() {
     setFormError('')
     try {
       await api.put(`/users/${roleDialog.user.id}/role`, { role: roleDialog.role })
+      toast.success(`${roleDialog.user.username} is now ${roleDialog.role}.`)
       setRoleDialog(null)
       load()
     } catch (err) {
@@ -67,6 +74,7 @@ export default function UsersPage() {
     setFormError('')
     try {
       await api.post('/auth/register', invite)
+      toast.success(`${invite.username} was added to the team.`)
       setInvite(null)
       load()
     } catch (err) {
@@ -79,6 +87,7 @@ export default function UsersPage() {
     setToDelete(null)
     try {
       await api.delete(`/users/${target.id}`)
+      toast.success(`${target.username} was removed.`)
       load()
     } catch (err) {
       setError(extractErrorMessage(err, 'Could not delete the user.'))
@@ -105,13 +114,7 @@ export default function UsersPage() {
         </button>
       }
     >
-      {error && (
-        <div className="g">
-          <p className="nt" role="alert">
-            {error}
-          </p>
-        </div>
-      )}
+      <ErrorBanner message={error} onRetry={load} />
 
       <div className="g g3">
         {users.map((u) => {
@@ -126,6 +129,11 @@ export default function UsersPage() {
                   <b title={u.email}>{u.username}</b>
                   <span className={`p ${info.tone}`.trim()}>{u.role}</span>
                 </div>
+                {u.email && (
+                  <a className="mu mu-email" href={`mailto:${u.email}`}>
+                    {u.email}
+                  </a>
+                )}
                 <span className="mu">{info.lines[0]}</span>
                 <span className="mu">{info.lines[1]}</span>
                 <div className="btn-row">
@@ -150,7 +158,25 @@ export default function UsersPage() {
       </div>
       {loaded && !error && users.length === 0 && (
         <div className="g">
-          <div className="c empty">No users yet.</div>
+          <div className="c">
+            <EmptyState
+              title="No team members yet"
+              action={
+                <button
+                  type="button"
+                  className="bt"
+                  onClick={() => {
+                    setFormError('')
+                    setInvite({ username: '', email: '', password: '' })
+                  }}
+                >
+                  + Invite user
+                </button>
+              }
+            >
+              Invite someone to give them access to the dashboard.
+            </EmptyState>
+          </div>
         </div>
       )}
 

@@ -1,11 +1,15 @@
 import { useEffect, useMemo, useState } from 'react'
+import usePageMeta from '../hooks/usePageMeta'
 import { Link, useNavigate } from 'react-router-dom'
 import { Area, AreaChart, CartesianGrid, ResponsiveContainer, Tooltip, XAxis, YAxis } from 'recharts'
 import api from '../services/api'
 import { useAuth } from '../hooks/useAuth'
 import AppShell from '../components/AppShell'
+import EmptyState from '../components/EmptyState'
+import ErrorBanner from '../components/ErrorBanner'
 import StatusBadge from '../components/StatusBadge'
 import { money } from '../lib/format'
+import { extractErrorMessage } from '../lib/errors'
 import { FLEET_STATUSES, activeSubByDevice, describeDevice } from '../lib/devices'
 import { downloadSubscriptionsCsv } from '../lib/exportCsv'
 
@@ -104,6 +108,7 @@ function Dot({ cx, cy, isLast }) {
 }
 
 export default function HomePage() {
+  usePageMeta('Dashboard', 'Fleet overview: device status, revenue by client, subscription trends and top plans at a glance.')
   const [devices, setDevices] = useState([])
   const [clients, setClients] = useState([])
   const [subs, setSubs] = useState([])
@@ -120,7 +125,7 @@ export default function HomePage() {
         setSubs(s.data)
         setLoaded(true)
       })
-      .catch(() => setError('Could not load dashboard data.'))
+      .catch((err) => setError(extractErrorMessage(err, 'Could not load dashboard data.')))
   }, [])
 
   const dash = useMemo(() => buildDashboard(devices, clients, subs), [devices, clients, subs])
@@ -163,13 +168,7 @@ export default function HomePage() {
         </>
       }
     >
-      {error && (
-        <div className="g">
-          <p className="nt" role="alert">
-            {error}
-          </p>
-        </div>
-      )}
+      <ErrorBanner message={error} />
 
       <div className="g g4">
         <Kpi label="Devices" value={show(devices.length)} delta={loaded ? dash.deltas.devices : null} />
@@ -269,9 +268,7 @@ export default function HomePage() {
             </Link>
           </div>
           {dash.recent.length === 0 ? (
-            <p className="mu" style={{ marginTop: 20 }}>
-              No devices yet.
-            </p>
+            <EmptyState title="No devices yet">Add a device and it will appear here with its latest status.</EmptyState>
           ) : (
             <div className="rd">
               {dash.recent.map((d) => (
